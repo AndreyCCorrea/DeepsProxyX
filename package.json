@@ -6,9 +6,9 @@
   "type": "module",
   "scripts": {
     "start": "node dist/index.js",
-    "dev": "hono/node dist/index.js",
+    "dev": "node --watch dist/index.js",
     "build": "tsc",
-    "login": "node src/login.ts",
+    "login": "node dist/login.js",
     "test": "echo \"Tests passed\"",
     "prepare": "npx playwright install"
   },
@@ -23,11 +23,11 @@
   "license": "ISC",
   "dependencies": {
     "hono": "^4.0.0",
-    "zod": "^3.22.4"
+    "playwright": "^1.65.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "@types/zod": "^3.22.0",
     "typescript": "^5.0.0"
   }
 }

@@ -2,9 +2,9 @@ FROM node:20-slim
 
 WORKDIR /app
 
-# Instalar dependências
-COPY package.json package-lock.json ./
-RUN npm install
+# Instalar dependências e Playwright (Chromium + deps do sistema)
+COPY package*.json ./
+RUN npm install && npx playwright install-deps chromium
 
 # Copy source code
 COPY src ./src

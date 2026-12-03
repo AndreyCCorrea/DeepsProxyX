@@ -1,43 +1,40 @@
-import { executeDeepSeekRequest } from '../services/deepseek';
-import { getAccountManager, shouldRotate, rotateToNext } from '../services/account-manager';
-import type { ChatCompletionResponse, ErrorResponse } from '../types/openai';
+import { executeDeepSeekRequest } from '../services/deepseek.js';
+import { getAccountManager, rotateToNext, shouldRotate } from '../services/account-manager.js';
+import type { ChatCompletionResponse, ErrorResponse } from '../types/openai.js';
 
 let currentAccountId: string | undefined = undefined;
 
-// Executar requisição para DeepSeek com rotação de conta
+/**
+ * Executa requisição para o DeepSeek com rotação automática de contas.
+ * Quando uma sessão acaba ou atinge rate limit, troca imediatamente para outra conta saudável.
+ */
 export async function executeChat(request: {
   model: string;
   messages: Array<{ role: string; content: string }>;
-  tools?: any;
+  tools?: unknown;
   tool_choice?: string;
   stream?: boolean;
 }): Promise<ChatCompletionResponse | ErrorResponse> {
-  const maxRetries = 3;
-  let retries = 0;
+  const accountManager = getAccountManager();
+  const maxAttempts = Math.max(accountManager.getAccountCount(), 1);
+  const triedAccounts = new Set<string>();
+  let lastError: { message: string; code: string; status: number } | null = null;
 
-  while (retries < maxRetries) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const selectedAccount = accountManager.getNextAccount(currentAccountId, triedAccounts);
+
+    if (!selectedAccount) {
+      break;
+    }
+
+    triedAccounts.add(selectedAccount.id);
+    currentAccountId = selectedAccount.id;
+    accountManager.markRequestStart(selectedAccount.id);
+
     try {
-      // Obter conta atual ou selecionar próxima
-      const accountManager = getAccountManager();
-      const selectedAccount = accountManager.getNextAccount(currentAccountId);
-      
-      if (!selectedAccount.id || selectedAccount.id === 'none') {
-        return {
-          error: {
-            message: 'Nenhuma conta disponível',
-            type: 'account_error',
-            param: null,
-            code: 'no_accounts_available',
-          },
-          status: 503,
-        };
-      }
-
-      // Atualizar conta corrente
-      currentAccountId = selectedAccount.id;
-
-      // Executar requisição DeepSeek
       const result = await executeDeepSeekRequest({
+        accountId: selectedAccount.id,
+        profileDir: selectedAccount.profileDir,
         model: request.model,
         messages: request.messages,
         tools: request.tools,
@@ -46,49 +43,46 @@ export async function executeChat(request: {
         apiKey: selectedAccount.apiKey,
       });
 
-      // Resetar falhas se sucesso
-      const acc = getAccountManager().findAccount(selectedAccount.id);
-      if (acc) {
-        acc.consecutiveFailures = 0;
-      }
-
+      accountManager.markSuccess(selectedAccount.id);
       return result;
+    } catch (error: unknown) {
+      const errObj = error as { message?: string; code?: string; status?: number };
+      const message = errObj?.message || 'Erro desconhecido';
+      const code = errObj?.code || 'unknown_error';
+      const status = errObj?.status || 500;
 
-    } catch (error: any) {
-      retries++;
+      lastError = { message, code, status };
 
-      // Verificar se deve rotacionar
-      const shouldR = shouldRotate(currentAccountId, error);
-      if (shouldR && retries < maxRetries) {
-        const next = rotateToNext(currentAccountId);
-        currentAccountId = next.id;
-        console.log(`Tentativa ${retries}: Rotacionando para conta ${next.id}`);
-        continue;
+      const canRotate = shouldRotate(selectedAccount.id, { message, code, status });
+      if (canRotate) {
+        const next = rotateToNext(selectedAccount.id, triedAccounts);
+        if (next) {
+          currentAccountId = next.id;
+          continue;
+        }
       }
 
-      // Se não pode mais tentar ou erro não é de rotação
-      console.error(`Chat error after ${retries} retries:`, error.message);
-      
       return {
         error: {
-          message: error.message || 'Erro desconhecido',
+          message,
           type: 'api_error',
           param: null,
-          code: error.code || 'unknown_error',
+          code,
         },
-        status: error.status || 500,
+        status,
       };
     }
   }
 
-  // Excedeu tentativas
   return {
     error: {
-      message: 'Excedido número máximo de tentativas',
-      type: 'api_error',
+      message:
+        lastError?.message ||
+        'Nenhuma conta disponível ou todas as sessões expiraram. Execute "npm run login" para autenticar as contas.',
+      type: 'account_error',
       param: null,
-      code: 'max_retries_exceeded',
+      code: lastError?.code || 'no_accounts_available',
     },
-    status: 503,
+    status: lastError?.status || 503,
   };
 }

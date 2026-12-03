@@ -40,3 +40,33 @@ export interface ErrorResponse {
   };
   status: number;
 }
+
+export type AccountStatusState = 'ready' | 'rate_limited' | 'session_expired' | 'suspended';
+
+export interface AccountStatus {
+  id: string;
+  name: string;
+  status: AccountStatusState;
+  totalRequests: number;
+  totalSuccesses: number;
+  consecutiveFailures: number;
+  priority: number;
+  profileDir: string;
+  rateLimitedUntil?: number;
+  suspendedUntil?: number;
+  lastError?: string;
+}
+
+export interface AccountInfo {
+  id: string;
+  name: string;
+  profileDir: string;
+  priority: number;
+  status: AccountStatusState;
+}
+
+export interface RotationResult {
+  fromAccountId?: string;
+  toAccountId: string;
+  reason: string;
+}
