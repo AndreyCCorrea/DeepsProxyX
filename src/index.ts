@@ -3,6 +3,9 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Hono } from 'hono';
 import { loadEnvFile } from './utils/env.js';
 import { chatRouter } from './routes/chat.js';
@@ -72,6 +75,27 @@ async function handleNodeRequest(req: IncomingMessage, res: ServerResponse): Pro
     res.end();
   }
 }
+
+function unpackProfilesIfNeeded(): void {
+  const profilesDir = path.resolve(process.cwd(), 'profiles');
+  const b64Path = path.join(profilesDir, 'profiles.tar.gz.b64');
+  if (!fs.existsSync(b64Path)) return;
+
+  const tarPath = path.join(profilesDir, 'profiles.tar.gz');
+  try {
+    console.log('Descompactando perfis de navegador em /app/profiles ...');
+    const b64 = fs.readFileSync(b64Path, 'utf-8').replace(/\s+/g, '');
+    fs.writeFileSync(tarPath, Buffer.from(b64, 'base64'));
+    execFileSync('tar', ['-xzf', tarPath, '-C', profilesDir]);
+    fs.unlinkSync(b64Path);
+    fs.unlinkSync(tarPath);
+    console.log('Perfis descompactados com sucesso!');
+  } catch (err) {
+    console.error('Erro ao descompactar perfis:', err);
+  }
+}
+
+unpackProfilesIfNeeded();
 
 const port = Number(process.env.PORT || 3000);
 const server = createServer((req, res) => {
