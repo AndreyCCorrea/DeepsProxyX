@@ -1,0 +1,17 @@
+# Dependências
+node_modules/
+package-lock.json
+
+# Build output
+dist/
+*.tsp
+
+# Environment variables
+.env
+
+# Playwright browsers
+.browser
+
+# Perfis de sessão (nunca commitar)
+deepseek_profile_*
+!.gitignore

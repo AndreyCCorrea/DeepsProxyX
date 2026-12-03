@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  deepsproxy:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - PLAYWRIGHT_HEADLESS=true
+      - ACCOUNTS='[{"id":"acc1","name":"Conta Principal","profileDir":"deepseek_profile_acc1","priority":0},{"id":"acc2","name":"Conta Backup","profileDir":"deepseek_profile_acc2","priority":1}]'
+      - DEEPSPROXY_CHAT_INPUT_TIMEOUT_MS=8000
+    volumes:
+      - ./deepseek_profile_acc1:/app/deepseek_profile_acc1
+      - ./deepseek_profile_acc2:/app/deepseek_profile_acc2
+    restart: unless-stopped

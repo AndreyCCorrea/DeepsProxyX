@@ -1,0 +1,7 @@
+x Build failed in 13ms
+error during build:
+Could not resolve entry module "index.html".
+    at getRollupError (file:///var/lib/openbot/OpenBot/Agents/agent-3388cb96-6780-4590-9615-807b60b412e2/prancheto-ia/node_modules/rollup/dist/es/shared/parseAst.js:355:41)
+    at error (file:///var/lib/openbot/OpenBot/Agents/agent-3388cb96-6780-4590-9615-807b60b412e2/prancheto-ia/node_modules/rollup/dist/es/shared/parseAst.js:351:42)
+    at ModuleLoader.loadEntryModule (file:///var/lib/openbot/OpenBot/Agents/agent-3388cb96-6780-4590-9615-807b60b412e2/prancheto-ia/node_modules/rollup/dist/es/shared/node-entry.js:23726:20)
+    at async Promise.all (index 0)

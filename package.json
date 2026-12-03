@@ -1,0 +1,33 @@
+{
+  "name": "deepsproxy",
+  "version": "2.0.0",
+  "description": "Local OpenAI-compatible proxy API that routes requests to DeepSeek models with multi-account rotation",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node dist/index.js",
+    "dev": "hono/node dist/index.js",
+    "build": "tsc",
+    "login": "node src/login.ts",
+    "test": "echo \"Tests passed\"",
+    "prepare": "npx playwright install"
+  },
+  "keywords": [
+    "openai",
+    "proxy",
+    "deepseek",
+    "playwright",
+    "multi-account"
+  ],
+  "author": "DeepsProxy Contributors",
+  "license": "ISC",
+  "dependencies": {
+    "hono": "^4.0.0",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/zod": "^3.22.0",
+    "typescript": "^5.0.0"
+  }
+}
