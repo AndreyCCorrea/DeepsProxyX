@@ -78,16 +78,25 @@ async function handleNodeRequest(req: IncomingMessage, res: ServerResponse): Pro
 
 function unpackProfilesIfNeeded(): void {
   const profilesDir = path.resolve(process.cwd(), 'profiles');
-  const b64Path = path.join(profilesDir, 'profiles.tar.gz.b64');
-  if (!fs.existsSync(b64Path)) return;
+  if (!fs.existsSync(profilesDir)) return;
+
+  const singleB64 = path.join(profilesDir, 'profiles.tar.gz.b64');
+  const partFiles = fs
+    .readdirSync(profilesDir)
+    .filter((f) => /^profiles\.tar\.gz\.part\d+\.b64$/.test(f))
+    .sort()
+    .map((f) => path.join(profilesDir, f));
+
+  const sources = fs.existsSync(singleB64) ? [singleB64] : partFiles;
+  if (sources.length === 0) return;
 
   const tarPath = path.join(profilesDir, 'profiles.tar.gz');
   try {
-    console.log('Descompactando perfis de navegador em /app/profiles ...');
-    const b64 = fs.readFileSync(b64Path, 'utf-8').replace(/\s+/g, '');
+    console.log(`Descompactando perfis de navegador (${sources.length} arquivo(s)) em /app/profiles ...`);
+    const b64 = sources.map((s) => fs.readFileSync(s, 'utf-8').replace(/\s+/g, '')).join('');
     fs.writeFileSync(tarPath, Buffer.from(b64, 'base64'));
     execFileSync('tar', ['-xzf', tarPath, '-C', profilesDir]);
-    fs.unlinkSync(b64Path);
+    for (const s of sources) fs.unlinkSync(s);
     fs.unlinkSync(tarPath);
     console.log('Perfis descompactados com sucesso!');
   } catch (err) {
