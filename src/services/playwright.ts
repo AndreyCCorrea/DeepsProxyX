@@ -1,9 +1,11 @@
-import { chromium, type BrowserContext, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ChatCompletionResponse } from '../types/openai.js';
 
 const DEEPSEEK_CHAT_URL = 'https://chat.deepseek.com/';
+const DEFAULT_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 export class DeepSeekAccountError extends Error {
   code: string;
@@ -18,8 +20,10 @@ export class DeepSeekAccountError extends Error {
 }
 
 interface ContextEntry {
+  browser?: Browser;
   context: BrowserContext;
   page: Page;
+  stateFilePath?: string;
 }
 
 const activeContexts = new Map<string, ContextEntry>();
@@ -39,6 +43,9 @@ export async function closeAccountContext(accountId: string): Promise<void> {
   if (entry) {
     activeContexts.delete(accountId);
     await entry.context.close().catch(() => {});
+    if (entry.browser) {
+      await entry.browser.close().catch(() => {});
+    }
   }
 }
 
@@ -54,7 +61,10 @@ async function getOrCreatePage(accountId: string, profileDir: string): Promise<P
   }
 
   const absProfileDir = path.resolve(process.cwd(), profileDir);
-  if (!fs.existsSync(absProfileDir)) {
+  const stateFilePath = path.join(absProfileDir, 'state.json');
+  const hasStateFile = fs.existsSync(stateFilePath);
+
+  if (!fs.existsSync(absProfileDir) && !hasStateFile) {
     throw new DeepSeekAccountError(
       `Perfil da conta "${accountId}" não encontrado em "${profileDir}". Execute "npm run login" primeiro.`,
       'session_expired',
@@ -63,14 +73,47 @@ async function getOrCreatePage(accountId: string, profileDir: string): Promise<P
   }
 
   const headless = process.env.PLAYWRIGHT_HEADLESS !== 'false';
-  const context = await chromium.launchPersistentContext(absProfileDir, {
-    headless,
-    viewport: { width: 1280, height: 800 },
-    args: ['--disable-blink-features=AutomationControlled'],
+  const launchArgs = [
+    '--no-sandbox',
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-blink-features=AutomationControlled',
+  ];
+
+  let browser: Browser | undefined;
+  let context: BrowserContext;
+
+  if (hasStateFile) {
+    // state.json é portável entre Windows e Linux (sem criptografia DPAPI de cookies)
+    browser = await chromium.launch({ headless, args: launchArgs });
+    context = await browser.newContext({
+      storageState: stateFilePath,
+      viewport: { width: 1280, height: 800 },
+      userAgent: DEFAULT_USER_AGENT,
+    });
+  } else {
+    context = await chromium.launchPersistentContext(absProfileDir, {
+      headless,
+      viewport: { width: 1280, height: 800 },
+      userAgent: DEFAULT_USER_AGENT,
+      args: launchArgs,
+    });
+  }
+
+  await context.addInitScript(() => {
+    const nav = (globalThis as unknown as { navigator?: object }).navigator;
+    if (nav) {
+      Object.defineProperty(nav, 'webdriver', { get: () => undefined });
+    }
   });
 
   const page = context.pages()[0] || (await context.newPage());
-  activeContexts.set(accountId, { context, page });
+  activeContexts.set(accountId, {
+    browser,
+    context,
+    page,
+    stateFilePath: hasStateFile ? stateFilePath : undefined,
+  });
 
   context.on('close', () => {
     activeContexts.delete(accountId);
@@ -94,10 +137,10 @@ function formatMessagesToPrompt(messages: Array<{ role: string; content: string 
     .join('\n\n');
 }
 
-async function detectLoginRequired(page: Page): Promise<boolean> {
+async function detectLoginRequired(page: Page): Promise<string | null> {
   const url = page.url();
   if (url.includes('/sign_in') || url.includes('/login')) {
-    return true;
+    return `redirecionado para ${url}`;
   }
 
   const loginIndicators = [
@@ -111,13 +154,13 @@ async function detectLoginRequired(page: Page): Promise<boolean> {
 
   for (const selector of loginIndicators) {
     const visible = await page.locator(selector).first().isVisible().catch(() => false);
-    if (visible) return true;
+    if (visible) return `indicador de login visível (${selector})`;
   }
 
-  return false;
+  return null;
 }
 
-async function findChatInput(page: Page, timeoutMs: number) {
+async function findChatInput(page: Page, accountId: string, timeoutMs: number) {
   const selectors = [
     'textarea#chat-input',
     'textarea[placeholder*="DeepSeek" i]',
@@ -128,7 +171,9 @@ async function findChatInput(page: Page, timeoutMs: number) {
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (await detectLoginRequired(page)) {
+    const loginReason = await detectLoginRequired(page);
+    if (loginReason) {
+      console.warn(`[Playwright:${accountId}] Login detectado: ${loginReason}`);
       return null;
     }
 
@@ -142,12 +187,17 @@ async function findChatInput(page: Page, timeoutMs: number) {
     await page.waitForTimeout(300);
   }
 
+  const title = await page.title().catch(() => '');
+  console.warn(
+    `[Playwright:${accountId}] Campo de chat não encontrado após ${timeoutMs}ms (url=${page.url()}, title="${title}")`
+  );
   return null;
 }
 
 async function checkPageError(page: Page): Promise<{ type: 'session_expired' | 'rate_limit'; message: string } | null> {
-  if (await detectLoginRequired(page)) {
-    return { type: 'session_expired', message: 'Sessão encerrada ou login necessário no DeepSeek' };
+  const loginReason = await detectLoginRequired(page);
+  if (loginReason) {
+    return { type: 'session_expired', message: `Sessão encerrada ou login necessário no DeepSeek (${loginReason})` };
   }
 
   const bodyText = await page.locator('body').innerText().catch(() => '');
@@ -170,7 +220,6 @@ async function checkPageError(page: Page): Promise<{ type: 'session_expired' | '
 }
 
 async function extractLastAssistantResponse(page: Page, previousCount: number, timeoutMs: number): Promise<string> {
-  // Seletores comuns de blocos de resposta no chat.deepseek.com
   const responseSelectors = [
     '.ds-markdown',
     '[class*="markdown"]',
@@ -191,7 +240,6 @@ async function extractLastAssistantResponse(page: Page, previousCount: number, t
       );
     }
 
-    // Verificar se ainda está gerando (botão Stop visível)
     const isGenerating = await page
       .locator('button[aria-label*="Stop" i], button:has-text("Stop"), [class*="stop"]')
       .first()
@@ -267,12 +315,12 @@ export async function executePlaywrightChat(params: {
     try {
       await page.goto(DEEPSEEK_CHAT_URL, {
         waitUntil: 'domcontentloaded',
-        timeout: Math.max(inputTimeoutMs, 15000),
+        timeout: Math.max(inputTimeoutMs, 20000),
       });
 
       if (apiError) throw apiError;
 
-      const input = await findChatInput(page, inputTimeoutMs);
+      const input = await findChatInput(page, params.accountId, inputTimeoutMs);
       if (!input) {
         await closeAccountContext(params.accountId);
         throw new DeepSeekAccountError(
@@ -282,7 +330,6 @@ export async function executePlaywrightChat(params: {
         );
       }
 
-      // Ativar DeepThink (R1) se o modelo pedir thinking/reasoner/r1
       const modelLower = params.model.toLowerCase();
       if (modelLower.includes('thinking') || modelLower.includes('reasoner') || modelLower.includes('r1')) {
         const deepThinkBtn = page.locator('button:has-text("DeepThink"), button:has-text("R1")').first();
@@ -306,6 +353,12 @@ export async function executePlaywrightChat(params: {
       const replyText = await extractLastAssistantResponse(page, previousCount, responseTimeoutMs);
 
       if (apiError) throw apiError;
+
+      // Persistir eventual renovação de cookies/localStorage no state.json
+      const entry = activeContexts.get(params.accountId);
+      if (entry?.stateFilePath) {
+        await entry.context.storageState({ path: entry.stateFilePath }).catch(() => {});
+      }
 
       return {
         id: `chatcmpl-${Date.now()}`,
@@ -333,4 +386,3 @@ export async function executePlaywrightChat(params: {
     }
   });
 }
-
